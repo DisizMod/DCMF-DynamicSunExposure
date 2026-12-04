@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg/master/scripts/vcpkg.schema.json",
+  "name": "dynamicsunexposure",
+  "version-semver": "1.0.0",
+  "license": "GPL-3.0-or-later",
+  "description": "Sun tan that follows what an actor wears, for Skyrim SE and AE",
+  "supports": "windows & x64",
+  "builtin-baseline": "d1857c260f2072ccdf50bba1bc36d0196e4283df",
+  "dependencies": [
+    {
+      "name": "vcpkg-cmake-config",
+      "host": true
+    },
+    "directxmath",
+    "directxtk",
+    "fmt",
+    "nlohmann-json",
+    "rapidcsv",
+    "simpleini",
+    "spdlog",
+    "toml11",
+    "xbyak"
+  ]
+}

@@ -1,0 +1,1245 @@
+{
+	"dcmfVersion": "1.6.0",
+	"name": "DCMF - Dynamic Sun Exposure",
+	"author": "DisizMod",
+	"description": "A sun tan under what the actor wears, from DynamicSunExposure's mask and tan level.",
+	"requiredMods": [],
+	"skinSets": [
+		{
+			"name": "DSE Tan Skin",
+			"description": "The sun tan in the skin itself, under makeup, war paint and FaceGen colouring: the skin each part wears with the actor's tan in it, tinted by plugin:DynamicSunExposure.tanTint. Worn Merge, over whatever skin set is below.",
+			"disabled": false,
+			"textures": {
+				"Head": {
+					"diffuse": "provider:dynamicsunexposure-skin-tan"
+				},
+				"Body": {
+					"diffuse": "provider:dynamicsunexposure-skin-tan"
+				},
+				"Hands": {
+					"diffuse": "provider:dynamicsunexposure-skin-tan"
+				},
+				"Feet": {
+					"diffuse": "provider:dynamicsunexposure-skin-tan"
+				},
+				"Penis": {
+					"diffuse": "provider:dynamicsunexposure-skin-tan"
+				}
+			}
+		},
+		{
+			"name": "DSE Vampire Skin",
+			"description": "A vampire's tan in the skin itself: the tan as the Tan set has it, and the sun's burn, cracks and blisters as deep as the tan, in the skin's own normal map. Worn Merge, over whatever skin set is below.",
+			"disabled": false,
+			"textures": {
+				"Head": {
+					"diffuse": "provider:dynamicsunexposure-skin-tan",
+					"normal": "provider:dynamicsunexposure-skin-normal-vampire"
+				},
+				"Body": {
+					"diffuse": "provider:dynamicsunexposure-skin-tan",
+					"normal": "provider:dynamicsunexposure-skin-normal-vampire"
+				},
+				"Hands": {
+					"diffuse": "provider:dynamicsunexposure-skin-tan",
+					"normal": "provider:dynamicsunexposure-skin-normal-vampire"
+				},
+				"Feet": {
+					"diffuse": "provider:dynamicsunexposure-skin-tan",
+					"normal": "provider:dynamicsunexposure-skin-normal-vampire"
+				},
+				"Penis": {
+					"diffuse": "provider:dynamicsunexposure-skin-tan",
+					"normal": "provider:dynamicsunexposure-skin-normal-vampire"
+				}
+			}
+		}
+	],
+	"conditionPresets": [
+		{
+			"name": "Active actors",
+			"description": "Who gets a tan: the player. Add a row to the OR for each actor to tan too, such as an IsActorBase row for Lydia.",
+			"conditions": [
+				{
+					"condition": "OR",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Conditions": [
+						{
+							"condition": "IsActorBase",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Actor base": {
+								"pluginName": "Skyrim.esm",
+								"formID": "7"
+							}
+						}
+					]
+				}
+			]
+		}
+	],
+	"modifiers": [
+		{
+			"name": "Skin Tan (Nord)",
+			"description": "The tan of the active actors who are Nords, UBE's too.",
+			"priority": 5000,
+			"disabled": false,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "PRESET",
+					"requiredPlugin": "",
+					"requiredVersion": "2.2.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Preset": "Active actors"
+				},
+				{
+					"condition": "OR",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Conditions": [
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "13746"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5A184"
+							}
+						}
+					]
+				}
+			],
+			"channels": [
+				{
+					"channel": "skin:set",
+					"disabled": false,
+					"Value": "DSE Tan Skin",
+					"Layer": "merge"
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanTint",
+					"disabled": false,
+					"Value": [
+						0.78964627,
+						0.6340617,
+						0.5928475
+					]
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanDarkness",
+					"disabled": false,
+					"Value": {
+						"value": 0.1
+					},
+					"Blend": "claim"
+				}
+			],
+			"startTransition": {}
+		},
+		{
+			"name": "Skin Tan (Breton)",
+			"description": "The tan of the active actors who are Bretons, UBE's too.",
+			"priority": 5001,
+			"disabled": false,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "PRESET",
+					"requiredPlugin": "",
+					"requiredVersion": "2.2.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Preset": "Active actors"
+				},
+				{
+					"condition": "OR",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Conditions": [
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "13741"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5734"
+							}
+						}
+					]
+				}
+			],
+			"channels": [
+				{
+					"channel": "skin:set",
+					"disabled": false,
+					"Value": "DSE Tan Skin",
+					"Layer": "merge"
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanTint",
+					"disabled": false,
+					"Value": [
+						0.38110763,
+						0.30545774,
+						0.22980791
+					]
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanDarkness",
+					"disabled": false,
+					"Value": {
+						"value": 0.1
+					},
+					"Blend": "claim"
+				}
+			],
+			"startTransition": {}
+		},
+		{
+			"name": "Skin Tan (Imperial)",
+			"description": "The tan of the active actors who are Imperials, UBE's too.",
+			"priority": 5002,
+			"disabled": false,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "PRESET",
+					"requiredPlugin": "",
+					"requiredVersion": "2.2.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Preset": "Active actors"
+				},
+				{
+					"condition": "OR",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Conditions": [
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "13744"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5A179"
+							}
+						}
+					]
+				}
+			],
+			"channels": [
+				{
+					"channel": "skin:set",
+					"disabled": false,
+					"Value": "DSE Tan Skin",
+					"Layer": "merge"
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanTint",
+					"disabled": false,
+					"Value": [
+						0.39923835,
+						0.2996023,
+						0.23887348
+					]
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanDarkness",
+					"disabled": false,
+					"Value": {
+						"value": 0.1
+					},
+					"Blend": "claim"
+				}
+			],
+			"startTransition": {}
+		},
+		{
+			"name": "Skin Tan (High Elf)",
+			"description": "The tan of the active actors who are High Elfs, UBE's too.",
+			"priority": 5003,
+			"disabled": false,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "PRESET",
+					"requiredPlugin": "",
+					"requiredVersion": "2.2.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Preset": "Active actors"
+				},
+				{
+					"condition": "OR",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Conditions": [
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "13743"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5A1A2"
+							}
+						}
+					]
+				}
+			],
+			"channels": [
+				{
+					"channel": "skin:set",
+					"disabled": false,
+					"Value": "DSE Tan Skin",
+					"Layer": "merge"
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanTint",
+					"disabled": false,
+					"Value": [
+						0.33999175,
+						0.3098727,
+						0.22129348
+					]
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanDarkness",
+					"disabled": false,
+					"Value": {
+						"value": 0.1
+					},
+					"Blend": "claim"
+				}
+			],
+			"startTransition": {}
+		},
+		{
+			"name": "Skin Tan (Wood Elf)",
+			"description": "The tan of the active actors who are Wood Elfs, UBE's too.",
+			"priority": 5004,
+			"disabled": false,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "PRESET",
+					"requiredPlugin": "",
+					"requiredVersion": "2.2.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Preset": "Active actors"
+				},
+				{
+					"condition": "OR",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Conditions": [
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "13749"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5A1AC"
+							}
+						}
+					]
+				}
+			],
+			"channels": [
+				{
+					"channel": "skin:set",
+					"disabled": false,
+					"Value": "DSE Tan Skin",
+					"Layer": "merge"
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanTint",
+					"disabled": false,
+					"Value": [
+						0.2764343,
+						0.24187629,
+						0.18984614
+					]
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanDarkness",
+					"disabled": false,
+					"Value": {
+						"value": 0.1
+					},
+					"Blend": "claim"
+				}
+			],
+			"startTransition": {}
+		},
+		{
+			"name": "Skin Tan (Orc)",
+			"description": "The tan of the active actors who are Orcs, UBE's too.",
+			"priority": 5005,
+			"disabled": false,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "PRESET",
+					"requiredPlugin": "",
+					"requiredVersion": "2.2.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Preset": "Active actors"
+				},
+				{
+					"condition": "OR",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Conditions": [
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "13747"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5A1B0"
+							}
+						}
+					]
+				}
+			],
+			"channels": [
+				{
+					"channel": "skin:set",
+					"disabled": false,
+					"Value": "DSE Tan Skin",
+					"Layer": "merge"
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanTint",
+					"disabled": false,
+					"Value": [
+						0.0881624,
+						0.20678478,
+						0.13834879
+					]
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanDarkness",
+					"disabled": false,
+					"Value": {
+						"value": 0.1
+					},
+					"Blend": "claim"
+				}
+			],
+			"startTransition": {}
+		},
+		{
+			"name": "Skin Tan (Dark Elf)",
+			"description": "The tan of the active actors who are Dark Elfs, UBE's too.",
+			"priority": 5006,
+			"disabled": false,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "PRESET",
+					"requiredPlugin": "",
+					"requiredVersion": "2.2.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Preset": "Active actors"
+				},
+				{
+					"condition": "OR",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Conditions": [
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "13742"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5A198"
+							}
+						}
+					]
+				}
+			],
+			"channels": [
+				{
+					"channel": "skin:set",
+					"disabled": false,
+					"Value": "DSE Tan Skin",
+					"Layer": "merge"
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanTint",
+					"disabled": false,
+					"Value": [
+						0.21372768,
+						0.33621526,
+						0.40301758
+					]
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanDarkness",
+					"disabled": false,
+					"Value": {
+						"value": 0.1
+					},
+					"Blend": "claim"
+				}
+			],
+			"startTransition": {}
+		},
+		{
+			"name": "Skin Tan (Redguard)",
+			"description": "The tan of the active actors who are Redguards, UBE's too.",
+			"priority": 5007,
+			"disabled": false,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "PRESET",
+					"requiredPlugin": "",
+					"requiredVersion": "2.2.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Preset": "Active actors"
+				},
+				{
+					"condition": "OR",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Conditions": [
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "13748"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5A18E"
+							}
+						}
+					]
+				}
+			],
+			"channels": [
+				{
+					"channel": "skin:set",
+					"disabled": false,
+					"Value": "DSE Tan Skin",
+					"Layer": "merge"
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanTint",
+					"disabled": false,
+					"Value": [
+						0.11848736,
+						0.07189466,
+						0.037495036
+					]
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanDarkness",
+					"disabled": false,
+					"Value": {
+						"value": 0.1
+					},
+					"Blend": "claim"
+				}
+			],
+			"startTransition": {}
+		},
+		{
+			"name": "Skin Tan (Khajiit)",
+			"description": "The tan of the active actors who are Khajiits, UBE's too.",
+			"priority": 5008,
+			"disabled": true,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "PRESET",
+					"requiredPlugin": "",
+					"requiredVersion": "2.2.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Preset": "Active actors"
+				},
+				{
+					"condition": "IsRace",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Race": {
+						"pluginName": "Skyrim.esm",
+						"formID": "13745"
+					}
+				}
+			],
+			"channels": [
+				{
+					"channel": "skin:set",
+					"disabled": false,
+					"Value": "DSE Tan Skin",
+					"Layer": "merge"
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanTint",
+					"disabled": false,
+					"Value": [
+						0.7720009,
+						0.6043803,
+						0.4796328
+					]
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanDarkness",
+					"disabled": false,
+					"Value": {
+						"value": 0.1
+					},
+					"Blend": "claim"
+				}
+			],
+			"startTransition": {}
+		},
+		{
+			"name": "Skin Tan (Argonian)",
+			"description": "The tan of the active actors who are Argonians, UBE's too.",
+			"priority": 5009,
+			"disabled": true,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "PRESET",
+					"requiredPlugin": "",
+					"requiredVersion": "2.2.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Preset": "Active actors"
+				},
+				{
+					"condition": "IsRace",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Race": {
+						"pluginName": "Skyrim.esm",
+						"formID": "13740"
+					}
+				}
+			],
+			"channels": [
+				{
+					"channel": "skin:set",
+					"disabled": false,
+					"Value": "DSE Tan Skin",
+					"Layer": "merge"
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanTint",
+					"disabled": false,
+					"Value": [
+						0.9,
+						0.844,
+						0.804
+					]
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanDarkness",
+					"disabled": false,
+					"Value": {
+						"value": 0.0
+					},
+					"Blend": "claim"
+				}
+			],
+			"startTransition": {}
+		},
+		{
+			"name": "Skin Tan (vampire)",
+			"description": "The tan of the active actors who are vampires of any race but the beast races, UBE's too: it burns, a grey tan with a cracked, blistered normal map.",
+			"priority": 5010,
+			"disabled": false,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "PRESET",
+					"requiredPlugin": "",
+					"requiredVersion": "2.2.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Preset": "Active actors"
+				},
+				{
+					"condition": "OR",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Conditions": [
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "88794"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5A185"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "8883C"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5735"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "88844"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5A17A"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "88840"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5A1A3"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "88884"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5A1AD"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "A82B9"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5A1B1"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "8883D"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5A199"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "Skyrim.esm",
+								"formID": "88846"
+							}
+						},
+						{
+							"condition": "IsRace",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": false,
+							"negated": false,
+							"comment": "",
+							"Race": {
+								"pluginName": "UBE_AllRace.esp",
+								"formID": "5A18F"
+							}
+						}
+					]
+				}
+			],
+			"channels": [
+				{
+					"channel": "skin:set",
+					"disabled": false,
+					"Value": "DSE Vampire Skin",
+					"Layer": "merge"
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanTint",
+					"disabled": false,
+					"Value": [
+						0.36261034,
+						0.36257407,
+						0.36257407
+					]
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanDarkness",
+					"disabled": false,
+					"Value": {
+						"value": 0.5
+					},
+					"Blend": "claim"
+				}
+			],
+			"startTransition": {}
+		},
+		{
+			"name": "Skin Tan (Khajiit vampire)",
+			"description": "The tan of the active actors who are Khajiit vampires, UBE's too: it burns, the same tan with a cracked, blistered normal map.",
+			"priority": 5011,
+			"disabled": true,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "PRESET",
+					"requiredPlugin": "",
+					"requiredVersion": "2.2.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Preset": "Active actors"
+				},
+				{
+					"condition": "IsRace",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Race": {
+						"pluginName": "Skyrim.esm",
+						"formID": "88845"
+					}
+				}
+			],
+			"channels": [
+				{
+					"channel": "skin:set",
+					"disabled": false,
+					"Value": "DSE Vampire Skin",
+					"Layer": "merge"
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanTint",
+					"disabled": false,
+					"Value": [
+						0.85,
+						0.766,
+						0.706
+					]
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanDarkness",
+					"disabled": false,
+					"Value": {
+						"value": 0.0
+					},
+					"Blend": "claim"
+				}
+			],
+			"startTransition": {}
+		},
+		{
+			"name": "Skin Tan (Argonian vampire)",
+			"description": "The tan of the active actors who are Argonian vampires, UBE's too: it burns, the same tan with a cracked, blistered normal map.",
+			"priority": 5012,
+			"disabled": true,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "PRESET",
+					"requiredPlugin": "",
+					"requiredVersion": "2.2.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Preset": "Active actors"
+				},
+				{
+					"condition": "IsRace",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Race": {
+						"pluginName": "Skyrim.esm",
+						"formID": "8883A"
+					}
+				}
+			],
+			"channels": [
+				{
+					"channel": "skin:set",
+					"disabled": false,
+					"Value": "DSE Vampire Skin",
+					"Layer": "merge"
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanTint",
+					"disabled": false,
+					"Value": [
+						0.9,
+						0.844,
+						0.804
+					]
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanDarkness",
+					"disabled": false,
+					"Value": {
+						"value": 0.0
+					},
+					"Blend": "claim"
+				}
+			],
+			"startTransition": {}
+		},
+		{
+			"name": "Skin Tan (custom player)",
+			"description": "The player's own tan, the Nord's to start with: check it and edit it to override the player's race.",
+			"priority": 5013,
+			"disabled": true,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "IsActorBase",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Actor base": {
+						"pluginName": "Skyrim.esm",
+						"formID": "7"
+					}
+				}
+			],
+			"channels": [
+				{
+					"channel": "skin:set",
+					"disabled": false,
+					"Value": "DSE Tan Skin",
+					"Layer": "merge"
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanTint",
+					"disabled": false,
+					"Value": [
+						0.5325,
+						0.4322,
+						0.4039
+					]
+				},
+				{
+					"channel": "plugin:DynamicSunExposure.tanDarkness",
+					"disabled": false,
+					"Value": {
+						"value": 0.0
+					},
+					"Blend": "claim"
+				}
+			],
+			"startTransition": {}
+		}
+	]
+}
