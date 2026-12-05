@@ -61,6 +61,21 @@
 			"description": "Who gets a tan: the player. Add a row to the OR for each actor to tan too, such as an IsActorBase row for Lydia.",
 			"conditions": [
 				{
+					"condition": "CompareValues",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": true,
+					"negated": false,
+					"comment": "Disable Mod Effect",
+					"Value A": {
+						"value": 0.0
+					},
+					"Comparison": "==",
+					"Value B": {
+						"value": 1.0
+					}
+				},
+				{
 					"condition": "OR",
 					"requiredPlugin": "",
 					"requiredVersion": "1.0.0",
@@ -78,6 +93,18 @@
 							"Actor base": {
 								"pluginName": "Skyrim.esm",
 								"formID": "7"
+							}
+						},
+						{
+							"condition": "IsActorBase",
+							"requiredPlugin": "",
+							"requiredVersion": "1.0.0",
+							"disabled": true,
+							"negated": false,
+							"comment": "NPC example",
+							"Actor base": {
+								"pluginName": "Skyrim.esm",
+								"formID": "A2C8E"
 							}
 						}
 					]
