@@ -1,5 +1,5 @@
 {
-	"dcmfVersion": "1.6.0",
+	"dcmfVersion": "1.6.1",
 	"name": "DCMF - Dynamic Sun Exposure",
 	"author": "DisizMod",
 	"description": "A sun tan under what the actor wears, from DynamicSunExposure's mask and tan level.",
