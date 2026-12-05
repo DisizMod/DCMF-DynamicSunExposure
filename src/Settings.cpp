@@ -42,9 +42,9 @@ namespace dse::settings
 			float fadeCurve, featherByLine, scaleByArmor, minWidth, jitter, spread, sunMode, reach, fadeByReach, minAlpha;
 		};
 		constexpr Preset kPresets[]{
-			{ 0, 1, 0.1f, 0.f, 0.5f, 0.f, 0.5f, 0.f, 8.f, 1, 0, 0, 0.f, 0, 24.2f, 0, 20.f, 1, 0.1f },          // sharp
+			{ 0, 1, 0.1f, 0.f, 0.5f, 0.f, 0.5f, 0.f, 8.f, 1, 0, 0, 0.f, 0, 24.2f, 0, 10.f, 1, 0.1f },          // sharp
 			{ 0, 1, 0.5f, 0.1f, 0.5f, 0.1f, 0.5f, 0.15f, 8.f, 3, 1, 1, 0.2f, 0, 24.2f, 0, 10.f, 1, 0.3f },     // natural
-			{ 0, 1, 1.f, 0.1f, 1.f, 0.2f, 1.f, 0.1f, 10.f, 1, 0, 0, 0.f, 0, 24.2f, 0, 20.f, 1, 0.1f },         // soft
+			{ 0, 1, 1.f, 0.1f, 1.f, 0.2f, 1.f, 0.1f, 10.f, 1, 0, 0, 0.f, 0, 24.2f, 0, 10.f, 1, 0.1f },         // soft
 		};
 		constexpr std::uint32_t kDefaultPreset = 1;
 		constexpr float kCustomPreset = static_cast<float>(std::size(kPresets));  // the choice after the presets: what the user set by hand

@@ -29,7 +29,7 @@ namespace dse::bake
 		using Microsoft::WRL::ComPtr;
 		using namespace DirectX;
 
-		float g_reach = 20.f;                    // how far from the skin armor still covers it, in game units
+		float g_reach = 10.f;                    // how far from the skin armor still covers it, in game units
 		bool g_bFadeByReach = true;            // armor shades less the further it is from the skin, none at the reach
 		std::uint32_t g_rays = 9;                // rays per texel: along the normal, the rest in a cone round it
 		std::uint32_t g_sunMode = 0;             // as SunMode() says
