@@ -375,6 +375,13 @@ namespace dse::provider
 			}
 			a_out.key = std::format("skin|{}|{}", a_part, a_uv);
 			a_out.models.push_back(std::move(model));
+			// The feet wear the body's texture and take its maps: the body's tan is painted on them too
+			if (a_part == "Body") {
+				std::string feetError;
+				if (auto feet = NakedModel(a_actor, "Feet", feetError); !feet.empty() && feet != a_out.models.front()) {
+					a_out.models.push_back(std::move(feet));
+				}
+			}
 			return true;
 		}
 

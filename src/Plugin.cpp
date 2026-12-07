@@ -75,6 +75,7 @@ namespace
 			RegisterWithDCMF();
 			dse::bake::Ready();
 			dse::tan::InstallSpells();
+			dse::tan::StockShops();
 		}
 	}
 }

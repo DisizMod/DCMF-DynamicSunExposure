@@ -30,6 +30,7 @@ namespace dse::tan
 		constexpr const char* kPlugin = "DynamicSunExposure.esp";
 		constexpr RE::FormID kExposureKeyword = 0x820, kRecoveryKeyword = 0x821;  // on any mod's effect, its magnitude multiplies the tanning or the fading
 		constexpr RE::FormID kArtificialSunKeyword = 0x822, kBlockSunKeyword = 0x823;  // on any mod's effect: its magnitude as sun anywhere, any hour; no sun at all
+		std::array<RE::BGSKeyword*, 4> g_keywords{};  // the four above, by local id from 0x820, found once at install
 		constexpr RE::FormID kTanFaction = 0x824;                                // an actor's rank in it is its tan level, 0 to 100
 		constexpr RE::FormID kVampireKeyword = 0x000A82BB;                       // Skyrim.esm's Vampire, on the vampire races
 
@@ -47,8 +48,7 @@ namespace dse::tan
 		// The magnitudes of every active effect on the actor carrying the keyword
 		std::vector<float> Magnitudes(RE::Actor* a_actor, RE::FormID a_keyword)
 		{
-			auto* handler = RE::TESDataHandler::GetSingleton();
-			auto* keyword = handler ? handler->LookupForm<RE::BGSKeyword>(a_keyword, kPlugin) : nullptr;
+			auto* keyword = a_keyword >= kExposureKeyword && a_keyword - kExposureKeyword < g_keywords.size() ? g_keywords[a_keyword - kExposureKeyword] : nullptr;
 			auto* target = keyword ? a_actor->AsMagicTarget() : nullptr;
 			auto* effects = target ? target->GetActiveEffectList() : nullptr;
 			std::vector<float> out;
@@ -594,6 +594,7 @@ namespace dse::tan
 	{
 		constexpr RE::FormID kFullSelf = 0x801, kClearSelf = 0x802, kFullAimed = 0x803, kClearAimed = 0x804;
 		constexpr RE::FormID kSpells[]{ 0x810, 0x811, 0x812, 0x813, 0x814, 0x815, 0x816, 0x817, 0x818, 0x819 };
+		std::array<RE::FormID, 2> g_fullEffects{}, g_clearEffects{};  // the effects' runtime ids, found once at install
 
 		// Who a tan spell lands on is tanned or cleared, on the main thread
 		class SpellSink : public RE::BSTEventSink<RE::TESMagicEffectApplyEvent>
@@ -601,16 +602,11 @@ namespace dse::tan
 		public:
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESMagicEffectApplyEvent* a_event, RE::BSTEventSource<RE::TESMagicEffectApplyEvent>*) override
 			{
-				auto* handler = RE::TESDataHandler::GetSingleton();
-				if (!a_event || !a_event->target || !handler) {
+				if (!a_event || !a_event->target || !a_event->magicEffect) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
-				const auto is = [&](RE::FormID a_local) {
-					const auto* form = handler->LookupForm(a_local, kPlugin);
-					return form && form->GetFormID() == a_event->magicEffect;
-				};
-				const bool bFull = is(kFullSelf) || is(kFullAimed);
-				const bool bClear = is(kClearSelf) || is(kClearAimed);
+				const bool bFull = std::ranges::contains(g_fullEffects, a_event->magicEffect);
+				const bool bClear = std::ranges::contains(g_clearEffects, a_event->magicEffect);
 				if (!bFull && !bClear) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
@@ -638,7 +634,57 @@ namespace dse::tan
 			spdlog::warn("spells: {} is not loaded; there are no tan spells", kPlugin);
 			return;
 		}
+		for (std::size_t i = 0; i < g_keywords.size(); ++i) {
+			const auto local = kExposureKeyword + static_cast<RE::FormID>(i);
+			g_keywords[i] = handler->LookupForm<RE::BGSKeyword>(local, kPlugin);
+			if (!g_keywords[i]) {
+				spdlog::warn("spells: the keyword {:03X} is not in {}; effects carrying it do nothing", local, kPlugin);
+			}
+		}
+		const auto effect = [&](RE::FormID a_local) -> RE::FormID {
+			if (const auto* form = handler->LookupForm<RE::EffectSetting>(a_local, kPlugin)) {
+				return form->GetFormID();
+			}
+			spdlog::warn("spells: the effect {:03X} is not in {}; it does nothing", a_local, kPlugin);
+			return 0;
+		};
+		g_fullEffects = { effect(kFullSelf), effect(kFullAimed) };
+		g_clearEffects = { effect(kClearSelf), effect(kClearAimed) };
 		RE::ScriptEventSourceHolder::GetSingleton()->AddEventSink(&g_spellSink);
+	}
+
+	void StockShops()
+	{
+		auto* handler = RE::TESDataHandler::GetSingleton();
+		if (!handler || !handler->LookupModByName(kPlugin)) {
+			spdlog::warn("shops: {} is not loaded; no shop sells the potions", kPlugin);
+			return;
+		}
+		// Skyrim.esm's merchant chests: Arcadia, Hag's Cure, Elgrim, Angeline, White Phial; Belethor, Arnleif, Pawned Prawn, Sadri, Bits and Pieces
+		constexpr RE::FormID kApothecaries[] = { 0x0009CD45, 0x0009E0D7, 0x000A31AE, 0x000A6C05, 0x000AF632 };
+		constexpr RE::FormID kGeneralGoods[] = { 0x0009CAF8, 0x0009E0D9, 0x000A29AD, 0x000A3F10, 0x000A6C06 };
+		// (local id, count): sunscreen, tanning oil, instant tan, clear tan
+		constexpr std::pair<RE::FormID, std::int32_t> kApothecaryStock[] = { { 0x830, 3 }, { 0x831, 3 }, { 0x832, 1 }, { 0x833, 1 } };
+		constexpr std::pair<RE::FormID, std::int32_t> kGeneralStock[] = { { 0x830, 2 }, { 0x831, 2 } };
+		const auto stock = [&](std::span<const RE::FormID> a_chests, std::span<const std::pair<RE::FormID, std::int32_t>> a_items) {
+			for (const auto chestID : a_chests) {
+				auto* chest = RE::TESForm::LookupByID<RE::TESObjectCONT>(chestID);
+				if (!chest) {
+					spdlog::warn("shops: the chest {:08X} is not in the game", chestID);
+					continue;
+				}
+				for (const auto& [id, count] : a_items) {
+					auto* item = handler->LookupForm<RE::AlchemyItem>(id, kPlugin);
+					if (!item) {
+						spdlog::warn("shops: {:03X} is not in {}", id, kPlugin);
+						continue;
+					}
+					chest->AddObjectToContainer(item, count, nullptr);
+				}
+			}
+		};
+		stock(kApothecaries, kApothecaryStock);
+		stock(kGeneralGoods, kGeneralStock);
 	}
 
 	void GiveSpells(RE::Actor* a_actor)

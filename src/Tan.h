@@ -94,4 +94,7 @@ namespace dse::tan
 	// DynamicSunExposure.esp's spells: full and clear, on oneself and aimed; listened for once the game's data is loaded
 	void InstallSpells();
 	void GiveSpells(RE::Actor* a_actor);
+
+	// DynamicSunExposure.esp's potions added to the five cities' apothecary and general goods chests, once the game's data is loaded
+	void StockShops();
 }

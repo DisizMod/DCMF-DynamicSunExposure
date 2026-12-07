@@ -18,8 +18,9 @@
 
 #include <DirectXMath.h>
 #include <d3dcompiler.h>
+#include <filesystem>
+#include <fstream>
 #include <numeric>
-#include <thread>
 #include <wrl/client.h>
 
 namespace dse::bake
@@ -1237,14 +1238,91 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 			return source + kShadersTail;
 		}
 
+		// Compiled shaders kept between launches, by entry and target, for the source they were compiled from
+		constexpr const char* kShaderCache = "Data/SKSE/Plugins/DynamicSunExposure/shaders.bin";
+		std::unordered_map<std::string, std::vector<char>> g_cached;
+		bool g_bCacheChanged = false;
+
+		std::uint64_t HashOf(std::string_view a_text)
+		{
+			std::uint64_t hash = 14695981039346656037ull;
+			for (const unsigned char c : a_text) {
+				hash = (hash ^ c) * 1099511628211ull;
+			}
+			return hash;
+		}
+
+		// The cache's shaders when it was written for this source; one for another source is compiled over
+		void LoadShaderCache(std::uint64_t a_hash)
+		{
+			std::ifstream in(kShaderCache, std::ios::binary);
+			std::uint64_t hash = 0;
+			std::uint32_t count = 0;
+			if (!in || !in.read(reinterpret_cast<char*>(&hash), sizeof(hash)) || hash != a_hash) {
+				return;
+			}
+			const auto malformed = [] {
+				spdlog::warn("bake: the shader cache {} is malformed; the shaders are compiled again", kShaderCache);
+				g_cached.clear();
+			};
+			if (!in.read(reinterpret_cast<char*>(&count), sizeof(count))) {
+				return malformed();
+			}
+			for (std::uint32_t i = 0; i < count; ++i) {
+				std::uint32_t keySize = 0;
+				std::uint32_t codeSize = 0;
+				if (!in.read(reinterpret_cast<char*>(&keySize), sizeof(keySize)) || keySize > 256) {
+					return malformed();
+				}
+				std::string key(keySize, '\0');
+				if (!in.read(key.data(), keySize) || !in.read(reinterpret_cast<char*>(&codeSize), sizeof(codeSize)) || codeSize > (1u << 24)) {
+					return malformed();
+				}
+				std::vector<char> code(codeSize);
+				if (!in.read(code.data(), codeSize)) {
+					return malformed();
+				}
+				g_cached[std::move(key)] = std::move(code);
+			}
+		}
+
+		void SaveShaderCache(std::uint64_t a_hash)
+		{
+			std::error_code error;
+			std::filesystem::create_directories(std::filesystem::path(kShaderCache).parent_path(), error);
+			std::ofstream out(kShaderCache, std::ios::binary | std::ios::trunc);
+			const auto count = static_cast<std::uint32_t>(g_cached.size());
+			out.write(reinterpret_cast<const char*>(&a_hash), sizeof(a_hash));
+			out.write(reinterpret_cast<const char*>(&count), sizeof(count));
+			for (const auto& [key, code] : g_cached) {
+				const auto keySize = static_cast<std::uint32_t>(key.size());
+				const auto codeSize = static_cast<std::uint32_t>(code.size());
+				out.write(reinterpret_cast<const char*>(&keySize), sizeof(keySize));
+				out.write(key.data(), keySize);
+				out.write(reinterpret_cast<const char*>(&codeSize), sizeof(codeSize));
+				out.write(code.data(), codeSize);
+			}
+			if (!out) {
+				spdlog::warn("bake: the shader cache {} could not be written; the shaders are compiled again next launch", kShaderCache);
+			}
+		}
+
 		ComPtr<ID3DBlob> Compile(const char* a_entry, const char* a_target, std::string& a_error)
 		{
 			static const std::string source = Shaders();
+			const auto key = std::format("{}|{}", a_entry, a_target);
 			ComPtr<ID3DBlob> code, errors;
+			if (const auto cached = g_cached.find(key); cached != g_cached.end() && SUCCEEDED(D3DCreateBlob(cached->second.size(), &code))) {
+				std::memcpy(code->GetBufferPointer(), cached->second.data(), cached->second.size());
+				return code;
+			}
 			if (FAILED(D3DCompile(source.data(), source.size(), "DynamicSunExposure", nullptr, nullptr, a_entry, a_target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors))) {
 				a_error = std::format("shader {} did not compile: {}", a_entry, errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
 				return nullptr;
 			}
+			const auto* bytes = static_cast<const char*>(code->GetBufferPointer());
+			g_cached[key].assign(bytes, bytes + code->GetBufferSize());
+			g_bCacheChanged = true;
 			return code;
 		}
 
@@ -1486,18 +1564,24 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		if (int expected = kSetupNone; !device || !g_setup.compare_exchange_strong(expected, kSetupRunning)) {
 			return false;
 		}
-		std::thread([device] {
-			const auto started = std::chrono::steady_clock::now();
-			std::string error;
-			const bool bReady = Setup(device, error);
-			if (bReady) {
-				spdlog::info("bake: shaders compiled in {:.0f} ms", std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - started).count());
-			} else {
-				spdlog::error("bake: {}", error);
+		// On the calling thread: the game waits at data loaded until the shaders are ready
+		const auto started = std::chrono::steady_clock::now();
+		const auto hash = HashOf(Shaders());
+		LoadShaderCache(hash);
+		const auto cached = g_cached.size();
+		std::string error;
+		const bool bReady = Setup(device, error);
+		if (bReady) {
+			spdlog::info("bake: shaders ready in {:.0f} ms, {} from the cache", std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - started).count(), cached);
+			if (g_bCacheChanged) {
+				SaveShaderCache(hash);
 			}
-			g_setup = bReady ? kSetupReady : kSetupFailed;
-		}).detach();
-		return false;
+		} else {
+			spdlog::error("bake: {}", error);
+		}
+		g_cached.clear();
+		g_setup = bReady ? kSetupReady : kSetupFailed;
+		return bReady;
 	}
 
 	namespace
@@ -1539,16 +1623,134 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		};
 		std::vector<Packer> g_packers;
 
-		// Recorded apart and played with the game's state restored after
-		bool Play(ID3D11DeviceContext* a_immediate, ID3D11DeviceContext* a_context, std::string& a_error)
+		// The game's context state, saved before a bake draws on the immediate context and put back after; a wrapper such as
+		// ENB hands out an unwrapped deferred context its own objects crash on, so nothing is recorded apart
+		class ContextGuard
 		{
-			ComPtr<ID3D11CommandList> list;
-			if (FAILED(a_context->FinishCommandList(FALSE, &list))) {
-				a_error = "the bake's commands could not be finished";
-				return false;
+		public:
+			static constexpr UINT kViews = 48;  // every SRV slot the shaders read, t0 to t44
+			static constexpr UINT kUAVs = D3D11_PS_CS_UAV_REGISTER_COUNT;
+
+			explicit ContextGuard(ID3D11DeviceContext* a_context) :
+				_context(a_context)
+			{
+				auto* c = _context;
+				c->IAGetInputLayout(&_layout);
+				c->IAGetPrimitiveTopology(&_topology);
+				c->IAGetVertexBuffers(0, 1, &_vertices, &_stride, &_offset);
+				c->IAGetIndexBuffer(&_indices, &_indexFormat, &_indexOffset);
+				c->VSGetShader(&_vs, nullptr, nullptr);
+				c->VSGetConstantBuffers(0, 1, &_vsConstants);
+				c->HSGetShader(&_hs, nullptr, nullptr);
+				c->DSGetShader(&_ds, nullptr, nullptr);
+				c->GSGetShader(&_gs, nullptr, nullptr);
+				c->PSGetShader(&_ps, nullptr, nullptr);
+				c->PSGetConstantBuffers(0, 1, &_psConstants);
+				c->PSGetSamplers(0, 1, &_psSampler);
+				c->PSGetShaderResources(0, kViews, _psViews);
+				c->CSGetShader(&_cs, nullptr, nullptr);
+				c->CSGetConstantBuffers(0, 1, &_csConstants);
+				c->CSGetShaderResources(0, kViews, _csViews);
+				c->CSGetUnorderedAccessViews(0, kUAVs, _csUAVs);
+				c->RSGetState(&_raster);
+				_viewportCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+				c->RSGetViewports(&_viewportCount, _viewports);
+				c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, _targets, &_depth);
+				c->OMGetBlendState(&_blend, _blendFactor, &_sampleMask);
+				c->OMGetDepthStencilState(&_depthState, &_stencilRef);
+				c->GetPredication(&_predicate, &_predicateValue);
+				// The stages a bake does not set, cleared as a fresh context has them
+				c->HSSetShader(nullptr, nullptr, 0);
+				c->DSSetShader(nullptr, nullptr, 0);
+				c->GSSetShader(nullptr, nullptr, 0);
+				c->SetPredication(nullptr, FALSE);
 			}
-			a_immediate->ExecuteCommandList(list.Get(), TRUE);
-			// The packers past 2048 hold hundreds of megabytes; made again when next needed
+
+			~ContextGuard()
+			{
+				auto* c = _context;
+				c->IASetInputLayout(_layout);
+				c->IASetPrimitiveTopology(_topology);
+				c->IASetVertexBuffers(0, 1, &_vertices, &_stride, &_offset);
+				c->IASetIndexBuffer(_indices, _indexFormat, _indexOffset);
+				c->VSSetShader(_vs, nullptr, 0);
+				c->VSSetConstantBuffers(0, 1, &_vsConstants);
+				c->HSSetShader(_hs, nullptr, 0);
+				c->DSSetShader(_ds, nullptr, 0);
+				c->GSSetShader(_gs, nullptr, 0);
+				c->PSSetShader(_ps, nullptr, 0);
+				c->PSSetConstantBuffers(0, 1, &_psConstants);
+				c->PSSetSamplers(0, 1, &_psSampler);
+				c->PSSetShaderResources(0, kViews, _psViews);
+				c->CSSetShader(_cs, nullptr, 0);
+				c->CSSetConstantBuffers(0, 1, &_csConstants);
+				c->CSSetShaderResources(0, kViews, _csViews);
+				c->CSSetUnorderedAccessViews(0, kUAVs, _csUAVs, nullptr);
+				c->RSSetState(_raster);
+				c->RSSetViewports(_viewportCount, _viewports);
+				c->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, _targets, _depth);
+				c->OMSetBlendState(_blend, _blendFactor, _sampleMask);
+				c->OMSetDepthStencilState(_depthState, _stencilRef);
+				c->SetPredication(_predicate, _predicateValue);
+				// The Get calls added a reference to each
+				const auto release = [](auto* a_object) {
+					if (a_object) {
+						a_object->Release();
+					}
+				};
+				for (auto* one : std::initializer_list<IUnknown*>{ _layout, _vertices, _indices, _vs, _vsConstants, _hs, _ds, _gs, _ps, _psConstants, _psSampler, _cs, _csConstants,
+						 _raster, _depth, _blend, _depthState, _predicate }) {
+					release(one);
+				}
+				std::ranges::for_each(_psViews, release);
+				std::ranges::for_each(_csViews, release);
+				std::ranges::for_each(_csUAVs, release);
+				std::ranges::for_each(_targets, release);
+			}
+
+			ContextGuard(const ContextGuard&) = delete;
+			ContextGuard& operator=(const ContextGuard&) = delete;
+
+		private:
+			ID3D11DeviceContext* _context;
+			ID3D11InputLayout* _layout = nullptr;
+			D3D11_PRIMITIVE_TOPOLOGY _topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+			ID3D11Buffer* _vertices = nullptr;
+			UINT _stride = 0;
+			UINT _offset = 0;
+			ID3D11Buffer* _indices = nullptr;
+			DXGI_FORMAT _indexFormat = DXGI_FORMAT_UNKNOWN;
+			UINT _indexOffset = 0;
+			ID3D11VertexShader* _vs = nullptr;
+			ID3D11Buffer* _vsConstants = nullptr;
+			ID3D11HullShader* _hs = nullptr;
+			ID3D11DomainShader* _ds = nullptr;
+			ID3D11GeometryShader* _gs = nullptr;
+			ID3D11PixelShader* _ps = nullptr;
+			ID3D11Buffer* _psConstants = nullptr;
+			ID3D11SamplerState* _psSampler = nullptr;
+			ID3D11ShaderResourceView* _psViews[kViews]{};
+			ID3D11ComputeShader* _cs = nullptr;
+			ID3D11Buffer* _csConstants = nullptr;
+			ID3D11ShaderResourceView* _csViews[kViews]{};
+			ID3D11UnorderedAccessView* _csUAVs[kUAVs]{};
+			ID3D11RasterizerState* _raster = nullptr;
+			UINT _viewportCount = 0;
+			D3D11_VIEWPORT _viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+			ID3D11RenderTargetView* _targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+			ID3D11DepthStencilView* _depth = nullptr;
+			ID3D11BlendState* _blend = nullptr;
+			FLOAT _blendFactor[4]{};
+			UINT _sampleMask = 0xFFFFFFFF;
+			ID3D11DepthStencilState* _depthState = nullptr;
+			UINT _stencilRef = 0;
+			ID3D11Predicate* _predicate = nullptr;
+			BOOL _predicateValue = FALSE;
+		};
+
+		// After a bake: the packers past 2048 hold hundreds of megabytes; made again when next needed
+		bool Done()
+		{
 			std::erase_if(g_packers, [](const Packer& a_packer) { return a_packer.side > 2048; });
 			return true;
 		}
@@ -1736,13 +1938,11 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		}
 		ID3D11DeviceContext* immediate = nullptr;
 		auto* device = Device(&immediate, a_error);
-		ComPtr<ID3D11DeviceContext> context;
-		if (!device || FAILED(device->CreateDeferredContext(0, &context))) {
-			if (a_error.empty()) {
-				a_error = "no deferred context";
-			}
+		if (!device) {
 			return false;
 		}
+		ContextGuard guard(immediate);
+		auto* context = immediate;
 		auto& p = g_pipeline;
 		auto* packer = PackerFor(device, SideOf(a_tan), a_error);
 		if (!packer) {
@@ -1767,7 +1967,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		if (a_skin) {
 			Constants c{};
 			c.jump[1] = static_cast<std::int32_t>(side);
-			SetConstants(context.Get(), c);
+			SetConstants(context, c);
 			ID3D11SamplerState* sampler = p.linearSampler.Get();
 			context->PSSetSamplers(0, 1, &sampler);
 			context->OMSetBlendState(p.colourOnly.Get(), nullptr, 0xFFFFFFFF);
@@ -1782,27 +1982,25 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 			Constants c{};
 			c.params[0] = weight;
 			c.jump[0] = static_cast<std::int32_t>(masks.size());
-			SetConstants(context.Get(), c);
+			SetConstants(context, c);
 			context->PSSetShaderResources(4, static_cast<UINT>(masks.size()), masks.data());
 			context->Draw(3, 0);
 			context->PSSetShaderResources(4, kTextures, none);
 		}
 		context->PSSetShaderResources(0, 1, none);
-		Pack(context.Get(), *packer, a_tan);
-		return Play(immediate, context.Get(), a_error);
+		Pack(context, *packer, a_tan);
+		return Done();
 	}
 
 	bool SkinTan(ID3D11ShaderResourceView* a_under, ID3D11ShaderResourceView* a_tan, const float* a_tint, const float* a_tone, ID3D11Texture2D* a_out, std::string& a_error)
 	{
 		ID3D11DeviceContext* immediate = nullptr;
 		auto* device = Device(&immediate, a_error);
-		ComPtr<ID3D11DeviceContext> context;
-		if (!device || FAILED(device->CreateDeferredContext(0, &context))) {
-			if (a_error.empty()) {
-				a_error = "no deferred context";
-			}
+		if (!device) {
 			return false;
 		}
+		ContextGuard guard(immediate);
+		auto* context = immediate;
 		auto& p = g_pipeline;
 		const auto side = SideOf(a_out);
 		auto* packer = PackerFor(device, side, a_error);
@@ -1817,7 +2015,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		c.gridLo[1] = a_tone[1];
 		c.gridLo[2] = a_tone[2];
 		c.jump[1] = static_cast<std::int32_t>(side);
-		SetConstants(context.Get(), c);
+		SetConstants(context, c);
 		ID3D11Buffer* constants = p.constants.Get();
 		context->PSSetConstantBuffers(0, 1, &constants);
 		ID3D11SamplerState* sampler = p.linearSampler.Get();
@@ -1839,8 +2037,8 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		ID3D11ShaderResourceView* none = nullptr;
 		context->PSSetShaderResources(0, 1, &none);
 		context->PSSetShaderResources(4, 1, &none);
-		Pack(context.Get(), *packer, a_out);
-		return Play(immediate, context.Get(), a_error);
+		Pack(context, *packer, a_out);
+		return Done();
 	}
 
 	bool Combine(const std::vector<ID3D11ShaderResourceView*>& a_masks, ID3D11Texture2D* a_mask, std::string& a_error)
@@ -1851,13 +2049,11 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		}
 		ID3D11DeviceContext* immediate = nullptr;
 		auto* device = Device(&immediate, a_error);
-		ComPtr<ID3D11DeviceContext> context;
-		if (!device || FAILED(device->CreateDeferredContext(0, &context))) {
-			if (a_error.empty()) {
-				a_error = "no deferred context";
-			}
+		if (!device) {
 			return false;
 		}
+		ContextGuard guard(immediate);
+		auto* context = immediate;
 		auto& p = g_pipeline;
 		D3D11_TEXTURE2D_DESC desc{};
 		a_mask->GetDesc(&desc);
@@ -1868,7 +2064,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		Constants c{};
 		c.jump[0] = static_cast<std::int32_t>(a_masks.size());
 		c.jump[1] = static_cast<std::int32_t>(side);
-		SetConstants(context.Get(), c);
+		SetConstants(context, c);
 		ID3D11Buffer* constants = p.constants.Get();
 		context->PSSetConstantBuffers(0, 1, &constants);
 		context->CSSetConstantBuffers(0, 1, &constants);
@@ -1901,20 +2097,18 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		context->CSSetShaderResources(0, 1, none);
 		context->CSSetShader(nullptr, nullptr, 0);
 		context->CopySubresourceRegion(a_mask, 0, 0, 0, 0, p.blocks.Get(), 0, nullptr);
-		return Play(immediate, context.Get(), a_error);
+		return Done();
 	}
 
 	bool SkinBurn(ID3D11ShaderResourceView* a_under, ID3D11ShaderResourceView* a_tan, ID3D11ShaderResourceView* a_slopes, ID3D11ShaderResourceView* a_gradient, bool a_bModelSpace, ID3D11Texture2D* a_out, std::string& a_error)
 	{
 		ID3D11DeviceContext* immediate = nullptr;
 		auto* device = Device(&immediate, a_error);
-		ComPtr<ID3D11DeviceContext> context;
-		if (!device || FAILED(device->CreateDeferredContext(0, &context))) {
-			if (a_error.empty()) {
-				a_error = "no deferred context";
-			}
+		if (!device) {
 			return false;
 		}
+		ContextGuard guard(immediate);
+		auto* context = immediate;
 		auto& p = g_pipeline;
 		const auto side = SideOf(a_out);
 		auto* packer = PackerFor(device, side, a_error);
@@ -1925,7 +2119,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		BurnConstants(c);
 		c.jump[1] = static_cast<std::int32_t>(side);
 		c.jump[2] = a_bModelSpace ? 1 : 0;
-		SetConstants(context.Get(), c);
+		SetConstants(context, c);
 		ID3D11Buffer* constants = p.constants.Get();
 		context->PSSetConstantBuffers(0, 1, &constants);
 		ID3D11SamplerState* sampler = p.linearSampler.Get();
@@ -1950,21 +2144,19 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		context->PSSetShaderResources(0, 1, none);
 		context->PSSetShaderResources(4, 1, none);
 		context->PSSetShaderResources(43, 2, none);
-		Pack(context.Get(), *packer, a_out);
-		return Play(immediate, context.Get(), a_error);
+		Pack(context, *packer, a_out);
+		return Done();
 	}
 
 	bool BurnSlopes(const std::vector<mesh::Mesh>& a_receiver, ID3D11RenderTargetView* a_target, ID3D11RenderTargetView* a_gradient, std::string& a_error)
 	{
 		ID3D11DeviceContext* immediate = nullptr;
 		auto* device = Device(&immediate, a_error);
-		ComPtr<ID3D11DeviceContext> context;
-		if (!device || FAILED(device->CreateDeferredContext(0, &context))) {
-			if (a_error.empty()) {
-				a_error = "no deferred context";
-			}
+		if (!device) {
 			return false;
 		}
+		ContextGuard guard(immediate);
+		auto* context = immediate;
 		std::vector<Buffers> receiver(a_receiver.size());
 		for (std::size_t i = 0; i < a_receiver.size(); ++i) {
 			if (!Upload(device, a_receiver[i], receiver[i])) {
@@ -1980,7 +2172,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		const D3D11_VIEWPORT view{ 0, 0, side, side, 0, 1 };
 		Constants c{};
 		BurnConstants(c);
-		SetConstants(context.Get(), c);
+		SetConstants(context, c);
 		ID3D11Buffer* constants = p.constants.Get();
 		context->PSSetConstantBuffers(0, 1, &constants);
 		ID3D11RenderTargetView* targets[2]{ a_target, a_gradient };
@@ -1999,7 +2191,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 			context->IASetIndexBuffer(b.indices.Get(), DXGI_FORMAT_R32_UINT, 0);
 			context->DrawIndexed(b.count, 0, 0);
 		}
-		return Play(immediate, context.Get(), a_error);
+		return Done();
 	}
 
 	float& CrackSize()
@@ -2097,11 +2289,8 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 			}
 		}
 
-		ComPtr<ID3D11DeviceContext> context;
-		if (FAILED(device->CreateDeferredContext(0, &context))) {
-			a_error = "no deferred context";
-			return false;
-		}
+		ContextGuard guard(immediate);
+		auto* context = immediate;
 		// The blur grid round the body: a voxel of kVoxel, larger when the body would need more than kVoxels
 		float lo[3]{ FLT_MAX, FLT_MAX, FLT_MAX }, hi[3]{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
 		for (const auto& m : a_receiver) {
@@ -2165,7 +2354,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 			c.gridSize[axis] = size[axis];
 		}
 		c.gridLo[3] = 1.f / voxel;
-		SetConstants(context.Get(), c);
+		SetConstants(context, c);
 
 		// The grid: fixed point sums the texels add into, then what each softening reads and the passes go between
 		struct Grid
@@ -2298,7 +2487,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 			int from = 0;
 			for (int axis = 0; axis < 3; ++axis, from ^= 1) {
 				c.gridSize[3] = axis;
-				SetConstants(context.Get(), c);
+				SetConstants(context, c);
 				run(p.csBlur.Get(), { { 37, a_grids[from].srv.Get() } }, { { 1, a_grids[from ^ 1].uav.Get() } }, groups, 1);
 			}
 			return from;
@@ -2318,7 +2507,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 			// Halving steps, then one more of 1 for the misses the halving leaves
 			for (; ; step = step > 1 ? step / 2 : 0) {
 				c.jump[0] = (std::max)(step, 1);
-				SetConstants(context.Get(), c);
+				SetConstants(context, c);
 				run(p.csJump.Get(), { { 38, seedGrid.srv.Get() }, { 39, nears[nearAt].srv.Get() } }, { { 4, nears[nearAt ^ 1].uav.Get() } }, groups, 1);
 				nearAt ^= 1;
 				if (step == 0) {
@@ -2328,11 +2517,11 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		}
 		if (mode == 4) {
 			c.jump[1] = static_cast<std::int32_t>(side);
-			SetConstants(context.Get(), c);
+			SetConstants(context, c);
 			run(p.csTexInit.Get(), { { 3, texels[0] } }, { { 5, nearTexUAVs[0].Get() }, { 6, crossUAV.Get() } }, side / 8, side / 8);
 			for (std::uint32_t step = side / 2; ; step = step > 1 ? step / 2 : 0) {
 				c.jump[0] = static_cast<std::int32_t>((std::max)(step, 1u));
-				SetConstants(context.Get(), c);
+				SetConstants(context, c);
 				run(p.csTexJump.Get(), { { 40, nearTexSRVs[texAt].Get() } }, { { 5, nearTexUAVs[texAt ^ 1].Get() } }, side / 8, side / 8);
 				texAt ^= 1;
 				if (step == 0) {
@@ -2342,7 +2531,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		}
 		context->CSSetShader(nullptr, nullptr, 0);
 		c.jump[1] = static_cast<std::int32_t>(side);
-		SetConstants(context.Get(), c);
+		SetConstants(context, c);
 
 		if (bSmooth) {
 			// Each texel softened, read back from what the passes left
@@ -2379,6 +2568,6 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		context->CSSetShaderResources(0, 1, none);
 		context->CSSetShader(nullptr, nullptr, 0);
 		context->CopySubresourceRegion(a_mask, 0, 0, 0, 0, p.blocks.Get(), 0, nullptr);
-		return Play(immediate, context.Get(), a_error);
+		return Done();
 	}
 }

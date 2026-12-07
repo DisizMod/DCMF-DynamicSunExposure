@@ -82,7 +82,7 @@ namespace dse::bake
 	float& PatchStrength();
 	float& PatchSize();
 
-	// Whether the bake's shaders are compiled; the first call starts them compiling on a thread of their own
+	// Whether the bake's shaders are compiled; the first call compiles them, or loads them from the cache, before it returns
 	bool Ready();
 
 	// The masks' side in texels, 1024, 2048 or 4096. Read at the next bake

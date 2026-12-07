@@ -1267,6 +1267,39 @@
 				}
 			],
 			"startTransition": {}
+		},
+		{
+			"name": "Tanning Oil FX",
+			"description": "The skin's sharper shine while Tanning Oil is on: any actor under DSE_SunExposure, so the Sun exposure spell's too.",
+			"priority": 5100,
+			"disabled": false,
+			"interruptible": false,
+			"replaceOnEcho": false,
+			"conditions": [
+				{
+					"condition": "HasMagicEffect",
+					"requiredPlugin": "",
+					"requiredVersion": "1.0.0",
+					"disabled": false,
+					"negated": false,
+					"comment": "",
+					"Magic effect": {
+						"pluginName": "DynamicSunExposure.esp",
+						"formID": "805"
+					},
+					"Active effects only": true
+				}
+			],
+			"channels": [
+				{
+					"channel": "material:skin.glossiness",
+					"disabled": false,
+					"Value": {
+						"value": 80.0
+					}
+				}
+			],
+			"startTransition": {}
 		}
 	]
 }
