@@ -1539,18 +1539,248 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		};
 		std::vector<Packer> g_packers;
 
-		// Recorded apart and played with the game's state restored after
-		bool Play(ID3D11DeviceContext* a_immediate, ID3D11DeviceContext* a_context, std::string& a_error)
+		// The bake draws straight on the immediate context: ENB wraps its shaders but not the deferred
+		// contexts it hands out, so binding one of its shaders on a deferred context crashes d3d11.dll.
+		// The game's state is saved and cleared here and put back after, the objects handed back as they came.
+		class StateGuard
 		{
-			ComPtr<ID3D11CommandList> list;
-			if (FAILED(a_context->FinishCommandList(FALSE, &list))) {
-				a_error = "the bake's commands could not be finished";
-				return false;
+		public:
+			static constexpr UINT kRTVs = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;
+			static constexpr UINT kOMUAVs = D3D11_PS_CS_UAV_REGISTER_COUNT;
+			static constexpr UINT kViewports = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+			static constexpr UINT kInstances = 256;
+			static constexpr UINT kSRVs = 45;  // t0 to t44, every slot the bake binds
+			static constexpr UINT kCSUAVs = 8;  // u0 to u7
+			static constexpr UINT kUAVs = (std::max)(kOMUAVs, kCSUAVs);
+
+			explicit StateGuard(ID3D11DeviceContext* a_context) :
+				_context(a_context)
+			{
+				auto* ctx = _context;
+				ctx->OMGetRenderTargetsAndUnorderedAccessViews(kRTVs, _rtvs, &_dsv, 0, kOMUAVs, _omUAVs);
+				ctx->OMGetDepthStencilState(&_dss, &_stencilRef);
+				ctx->OMGetBlendState(&_blend, _blendFactor, &_sampleMask);
+
+				ctx->RSGetState(&_rs);
+				_numViewports = kViewports;
+				ctx->RSGetViewports(&_numViewports, _viewports);
+				_numScissors = kViewports;
+				ctx->RSGetScissorRects(&_numScissors, _scissors);
+
+				ctx->IAGetInputLayout(&_inputLayout);
+				ctx->IAGetPrimitiveTopology(&_topology);
+				ctx->IAGetVertexBuffers(0, 1, &_vb0, &_vbStride, &_vbOffset);
+				ctx->IAGetIndexBuffer(&_ib, &_ibFormat, &_ibOffset);
+
+				_vs.count = kInstances;
+				ctx->VSGetShader(&_vs.shader, _vs.instances, &_vs.count);
+				_ps.count = kInstances;
+				ctx->PSGetShader(&_ps.shader, _ps.instances, &_ps.count);
+				_gs.count = kInstances;
+				ctx->GSGetShader(&_gs.shader, _gs.instances, &_gs.count);
+				_hs.count = kInstances;
+				ctx->HSGetShader(&_hs.shader, _hs.instances, &_hs.count);
+				_ds.count = kInstances;
+				ctx->DSGetShader(&_ds.shader, _ds.instances, &_ds.count);
+				_cs.count = kInstances;
+				ctx->CSGetShader(&_cs.shader, _cs.instances, &_cs.count);
+
+				ctx->VSGetConstantBuffers(0, 1, &_vsCB0);
+				ctx->PSGetConstantBuffers(0, 1, &_psCB0);
+				ctx->CSGetConstantBuffers(0, 1, &_csCB0);
+				ctx->PSGetSamplers(0, 1, &_psSampler0);
+				ctx->PSGetShaderResources(0, kSRVs, _psSRVs);
+				ctx->CSGetShaderResources(0, kSRVs, _csSRVs);
+				ctx->CSGetUnorderedAccessViews(0, kCSUAVs, _csUAVs);
+
+				// What a fresh deferred context would start from, for every slot saved
+				Unbind();
+				ctx->VSSetShader(nullptr, nullptr, 0);
+				ctx->PSSetShader(nullptr, nullptr, 0);
+				ctx->GSSetShader(nullptr, nullptr, 0);
+				ctx->HSSetShader(nullptr, nullptr, 0);
+				ctx->DSSetShader(nullptr, nullptr, 0);
+				ctx->CSSetShader(nullptr, nullptr, 0);
+				ID3D11Buffer* noBuffer = nullptr;
+				ctx->VSSetConstantBuffers(0, 1, &noBuffer);
+				ctx->PSSetConstantBuffers(0, 1, &noBuffer);
+				ctx->CSSetConstantBuffers(0, 1, &noBuffer);
+				ID3D11SamplerState* noSampler = nullptr;
+				ctx->PSSetSamplers(0, 1, &noSampler);
+				ctx->IASetInputLayout(nullptr);
+				const UINT zero = 0;
+				ctx->IASetVertexBuffers(0, 1, &noBuffer, &zero, &zero);
+				ctx->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0);
+				ctx->RSSetState(nullptr);
+				ctx->RSSetScissorRects(0, nullptr);
+				ctx->OMSetDepthStencilState(nullptr, 0);
+				ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
 			}
-			a_immediate->ExecuteCommandList(list.Get(), TRUE);
+
+			StateGuard(const StateGuard&) = delete;
+			StateGuard& operator=(const StateGuard&) = delete;
+
+			~StateGuard()
+			{
+				auto* ctx = _context;
+				// Nothing the bake drew into left bound where the game's views go back
+				Unbind();
+
+				ctx->IASetInputLayout(_inputLayout);
+				ctx->IASetPrimitiveTopology(_topology);
+				ctx->IASetVertexBuffers(0, 1, &_vb0, &_vbStride, &_vbOffset);
+				ctx->IASetIndexBuffer(_ib, _ibFormat, _ibOffset);
+
+				ctx->VSSetShader(_vs.shader, _vs.instances, _vs.count);
+				ctx->VSSetConstantBuffers(0, 1, &_vsCB0);
+				ctx->HSSetShader(_hs.shader, _hs.instances, _hs.count);
+				ctx->DSSetShader(_ds.shader, _ds.instances, _ds.count);
+				ctx->GSSetShader(_gs.shader, _gs.instances, _gs.count);
+
+				ctx->RSSetState(_rs);
+				ctx->RSSetViewports(_numViewports, _viewports);
+				ctx->RSSetScissorRects(_numScissors, _scissors);
+
+				ctx->PSSetShader(_ps.shader, _ps.instances, _ps.count);
+				ctx->PSSetConstantBuffers(0, 1, &_psCB0);
+				ctx->PSSetSamplers(0, 1, &_psSampler0);
+				ctx->PSSetShaderResources(0, kSRVs, _psSRVs);
+
+				UINT keepCounts[kUAVs];  // -1: each UAV's counter left as it is
+				std::fill_n(keepCounts, kUAVs, 0xFFFFFFFF);
+				ctx->CSSetShader(_cs.shader, _cs.instances, _cs.count);
+				ctx->CSSetConstantBuffers(0, 1, &_csCB0);
+				ctx->CSSetShaderResources(0, kSRVs, _csSRVs);
+				ctx->CSSetUnorderedAccessViews(0, kCSUAVs, _csUAVs, keepCounts);
+
+				ctx->OMSetDepthStencilState(_dss, _stencilRef);
+				ctx->OMSetBlendState(_blend, _blendFactor, _sampleMask);
+				// The UAVs sit past the last render target, as D3D11 requires
+				UINT numRTVs = 0;
+				for (UINT i = 0; i < kRTVs; ++i) {
+					if (_rtvs[i]) {
+						numRTVs = i + 1;
+					}
+				}
+				ctx->OMSetRenderTargetsAndUnorderedAccessViews(numRTVs, _rtvs, _dsv, numRTVs, kOMUAVs - numRTVs, _omUAVs + numRTVs, keepCounts);
+
+				ReleaseAll(_rtvs);
+				Release(_dsv);
+				ReleaseAll(_omUAVs);
+				Release(_dss);
+				Release(_blend);
+				Release(_rs);
+				Release(_inputLayout);
+				Release(_vb0);
+				Release(_ib);
+				_vs.Release();
+				_ps.Release();
+				_gs.Release();
+				_hs.Release();
+				_ds.Release();
+				_cs.Release();
+				Release(_vsCB0);
+				Release(_psCB0);
+				Release(_csCB0);
+				Release(_psSampler0);
+				ReleaseAll(_psSRVs);
+				ReleaseAll(_csSRVs);
+				ReleaseAll(_csUAVs);
+			}
+
+		private:
+			template <class T>
+			struct Stage
+			{
+				T* shader = nullptr;
+				ID3D11ClassInstance* instances[kInstances]{};
+				UINT count = 0;
+
+				void Release()
+				{
+					StateGuard::Release(shader);
+					for (UINT i = 0; i < count && i < kInstances; ++i) {
+						StateGuard::Release(instances[i]);
+					}
+					count = 0;
+				}
+			};
+
+			template <class T>
+			static void Release(T*& a_object)
+			{
+				if (a_object) {
+					a_object->Release();
+					a_object = nullptr;
+				}
+			}
+
+			template <class T, std::size_t N>
+			static void ReleaseAll(T* (&a_objects)[N])
+			{
+				for (auto*& object : a_objects) {
+					Release(object);
+				}
+			}
+
+			// Every render target, depth view and UAV off, on both pipelines
+			void Unbind()
+			{
+				auto* ctx = _context;
+				ID3D11UnorderedAccessView* noUAVs[kUAVs]{};
+				ctx->OMSetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, 0, kOMUAVs, noUAVs, nullptr);
+				ID3D11ShaderResourceView* noSRVs[kSRVs]{};
+				ctx->PSSetShaderResources(0, kSRVs, noSRVs);
+				ctx->CSSetShaderResources(0, kSRVs, noSRVs);
+				ctx->CSSetUnorderedAccessViews(0, kCSUAVs, noUAVs, nullptr);
+			}
+
+			ID3D11DeviceContext* _context;
+
+			ID3D11RenderTargetView* _rtvs[kRTVs]{};
+			ID3D11DepthStencilView* _dsv = nullptr;
+			ID3D11UnorderedAccessView* _omUAVs[kOMUAVs]{};
+			ID3D11DepthStencilState* _dss = nullptr;
+			UINT _stencilRef = 0;
+			ID3D11BlendState* _blend = nullptr;
+			FLOAT _blendFactor[4]{};
+			UINT _sampleMask = 0xFFFFFFFF;
+
+			ID3D11RasterizerState* _rs = nullptr;
+			UINT _numViewports = 0;
+			D3D11_VIEWPORT _viewports[kViewports]{};
+			UINT _numScissors = 0;
+			D3D11_RECT _scissors[kViewports]{};
+
+			ID3D11InputLayout* _inputLayout = nullptr;
+			D3D11_PRIMITIVE_TOPOLOGY _topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+			ID3D11Buffer* _vb0 = nullptr;
+			UINT _vbStride = 0;
+			UINT _vbOffset = 0;
+			ID3D11Buffer* _ib = nullptr;
+			DXGI_FORMAT _ibFormat = DXGI_FORMAT_UNKNOWN;
+			UINT _ibOffset = 0;
+
+			Stage<ID3D11VertexShader> _vs;
+			Stage<ID3D11PixelShader> _ps;
+			Stage<ID3D11GeometryShader> _gs;
+			Stage<ID3D11HullShader> _hs;
+			Stage<ID3D11DomainShader> _ds;
+			Stage<ID3D11ComputeShader> _cs;
+
+			ID3D11Buffer* _vsCB0 = nullptr;
+			ID3D11Buffer* _psCB0 = nullptr;
+			ID3D11Buffer* _csCB0 = nullptr;
+			ID3D11SamplerState* _psSampler0 = nullptr;
+			ID3D11ShaderResourceView* _psSRVs[kSRVs]{};
+			ID3D11ShaderResourceView* _csSRVs[kSRVs]{};
+			ID3D11UnorderedAccessView* _csUAVs[kCSUAVs]{};
+		};
+
+		void Finish()
+		{
 			// The packers past 2048 hold hundreds of megabytes; made again when next needed
 			std::erase_if(g_packers, [](const Packer& a_packer) { return a_packer.side > 2048; });
-			return true;
 		}
 
 
@@ -1736,11 +1966,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		}
 		ID3D11DeviceContext* immediate = nullptr;
 		auto* device = Device(&immediate, a_error);
-		ComPtr<ID3D11DeviceContext> context;
-		if (!device || FAILED(device->CreateDeferredContext(0, &context))) {
-			if (a_error.empty()) {
-				a_error = "no deferred context";
-			}
+		if (!device) {
 			return false;
 		}
 		auto& p = g_pipeline;
@@ -1748,59 +1974,57 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		if (!packer) {
 			return false;
 		}
+		StateGuard guard(immediate);
 		ID3D11RenderTargetView* a_target = packer->target.Get();
 		const float untanned[4]{ 65.f / 255.f, 65.f / 255.f, 65.f / 255.f, 0.f };  // the shaders' kGrey: compose writes alpha only, so the colour is this
-		context->ClearRenderTargetView(a_target, untanned);
+		immediate->ClearRenderTargetView(a_target, untanned);
 		const auto side = static_cast<float>(packer->side);
 		const D3D11_VIEWPORT maskView{ 0, 0, side, side, 0, 1 };
-		context->OMSetRenderTargets(1, &a_target, nullptr);
-		context->OMSetDepthStencilState(p.depthOff.Get(), 0);
-		context->OMSetBlendState(p.addAlpha.Get(), nullptr, 0xFFFFFFFF);
-		context->RSSetState(p.noCull.Get());
-		context->RSSetViewports(1, &maskView);
-		context->IASetInputLayout(nullptr);
-		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-		context->VSSetShader(p.vsFull.Get(), nullptr, 0);
+		immediate->OMSetRenderTargets(1, &a_target, nullptr);
+		immediate->OMSetDepthStencilState(p.depthOff.Get(), 0);
+		immediate->OMSetBlendState(p.addAlpha.Get(), nullptr, 0xFFFFFFFF);
+		immediate->RSSetState(p.noCull.Get());
+		immediate->RSSetViewports(1, &maskView);
+		immediate->IASetInputLayout(nullptr);
+		immediate->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		immediate->VSSetShader(p.vsFull.Get(), nullptr, 0);
 		ID3D11Buffer* constants = p.constants.Get();
-		context->PSSetConstantBuffers(0, 1, &constants);
+		immediate->PSSetConstantBuffers(0, 1, &constants);
 		// The skin's own colour under the tan, so the overlay tinted is the skin tinted
 		if (a_skin) {
 			Constants c{};
 			c.jump[1] = static_cast<std::int32_t>(side);
-			SetConstants(context.Get(), c);
+			SetConstants(immediate, c);
 			ID3D11SamplerState* sampler = p.linearSampler.Get();
-			context->PSSetSamplers(0, 1, &sampler);
-			context->OMSetBlendState(p.colourOnly.Get(), nullptr, 0xFFFFFFFF);
-			context->PSSetShader(p.psSkin.Get(), nullptr, 0);
-			context->PSSetShaderResources(0, 1, &a_skin);
-			context->Draw(3, 0);
-			context->OMSetBlendState(p.addAlpha.Get(), nullptr, 0xFFFFFFFF);
+			immediate->PSSetSamplers(0, 1, &sampler);
+			immediate->OMSetBlendState(p.colourOnly.Get(), nullptr, 0xFFFFFFFF);
+			immediate->PSSetShader(p.psSkin.Get(), nullptr, 0);
+			immediate->PSSetShaderResources(0, 1, &a_skin);
+			immediate->Draw(3, 0);
+			immediate->OMSetBlendState(p.addAlpha.Get(), nullptr, 0xFFFFFFFF);
 		}
-		context->PSSetShader(p.psCompose.Get(), nullptr, 0);
+		immediate->PSSetShader(p.psCompose.Get(), nullptr, 0);
 		ID3D11ShaderResourceView* none[kTextures]{};
 		for (const auto& [masks, weight] : a_outfits) {
 			Constants c{};
 			c.params[0] = weight;
 			c.jump[0] = static_cast<std::int32_t>(masks.size());
-			SetConstants(context.Get(), c);
-			context->PSSetShaderResources(4, static_cast<UINT>(masks.size()), masks.data());
-			context->Draw(3, 0);
-			context->PSSetShaderResources(4, kTextures, none);
+			SetConstants(immediate, c);
+			immediate->PSSetShaderResources(4, static_cast<UINT>(masks.size()), masks.data());
+			immediate->Draw(3, 0);
+			immediate->PSSetShaderResources(4, kTextures, none);
 		}
-		context->PSSetShaderResources(0, 1, none);
-		Pack(context.Get(), *packer, a_tan);
-		return Play(immediate, context.Get(), a_error);
+		immediate->PSSetShaderResources(0, 1, none);
+		Pack(immediate, *packer, a_tan);
+		Finish();
+		return true;
 	}
 
 	bool SkinTan(ID3D11ShaderResourceView* a_under, ID3D11ShaderResourceView* a_tan, const float* a_tint, const float* a_tone, ID3D11Texture2D* a_out, std::string& a_error)
 	{
 		ID3D11DeviceContext* immediate = nullptr;
 		auto* device = Device(&immediate, a_error);
-		ComPtr<ID3D11DeviceContext> context;
-		if (!device || FAILED(device->CreateDeferredContext(0, &context))) {
-			if (a_error.empty()) {
-				a_error = "no deferred context";
-			}
+		if (!device) {
 			return false;
 		}
 		auto& p = g_pipeline;
@@ -1809,6 +2033,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		if (!packer) {
 			return false;
 		}
+		StateGuard guard(immediate);
 		Constants c{};
 		c.params[0] = a_tint[0];
 		c.params[1] = a_tint[1];
@@ -1817,30 +2042,31 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		c.gridLo[1] = a_tone[1];
 		c.gridLo[2] = a_tone[2];
 		c.jump[1] = static_cast<std::int32_t>(side);
-		SetConstants(context.Get(), c);
+		SetConstants(immediate, c);
 		ID3D11Buffer* constants = p.constants.Get();
-		context->PSSetConstantBuffers(0, 1, &constants);
+		immediate->PSSetConstantBuffers(0, 1, &constants);
 		ID3D11SamplerState* sampler = p.linearSampler.Get();
-		context->PSSetSamplers(0, 1, &sampler);
+		immediate->PSSetSamplers(0, 1, &sampler);
 		const D3D11_VIEWPORT view{ 0, 0, static_cast<float>(side), static_cast<float>(side), 0, 1 };
 		ID3D11RenderTargetView* target = packer->target.Get();
-		context->OMSetRenderTargets(1, &target, nullptr);
-		context->OMSetDepthStencilState(p.depthOff.Get(), 0);
-		context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
-		context->RSSetState(p.noCull.Get());
-		context->RSSetViewports(1, &view);
-		context->IASetInputLayout(nullptr);
-		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-		context->VSSetShader(p.vsFull.Get(), nullptr, 0);
-		context->PSSetShader(p.psSkinTan.Get(), nullptr, 0);
-		context->PSSetShaderResources(0, 1, &a_under);
-		context->PSSetShaderResources(4, 1, &a_tan);
-		context->Draw(3, 0);
+		immediate->OMSetRenderTargets(1, &target, nullptr);
+		immediate->OMSetDepthStencilState(p.depthOff.Get(), 0);
+		immediate->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+		immediate->RSSetState(p.noCull.Get());
+		immediate->RSSetViewports(1, &view);
+		immediate->IASetInputLayout(nullptr);
+		immediate->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		immediate->VSSetShader(p.vsFull.Get(), nullptr, 0);
+		immediate->PSSetShader(p.psSkinTan.Get(), nullptr, 0);
+		immediate->PSSetShaderResources(0, 1, &a_under);
+		immediate->PSSetShaderResources(4, 1, &a_tan);
+		immediate->Draw(3, 0);
 		ID3D11ShaderResourceView* none = nullptr;
-		context->PSSetShaderResources(0, 1, &none);
-		context->PSSetShaderResources(4, 1, &none);
-		Pack(context.Get(), *packer, a_out);
-		return Play(immediate, context.Get(), a_error);
+		immediate->PSSetShaderResources(0, 1, &none);
+		immediate->PSSetShaderResources(4, 1, &none);
+		Pack(immediate, *packer, a_out);
+		Finish();
+		return true;
 	}
 
 	bool Combine(const std::vector<ID3D11ShaderResourceView*>& a_masks, ID3D11Texture2D* a_mask, std::string& a_error)
@@ -1851,11 +2077,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		}
 		ID3D11DeviceContext* immediate = nullptr;
 		auto* device = Device(&immediate, a_error);
-		ComPtr<ID3D11DeviceContext> context;
-		if (!device || FAILED(device->CreateDeferredContext(0, &context))) {
-			if (a_error.empty()) {
-				a_error = "no deferred context";
-			}
+		if (!device) {
 			return false;
 		}
 		auto& p = g_pipeline;
@@ -1865,54 +2087,52 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		if (p.size != side && !Targets(device, side, a_error)) {
 			return false;
 		}
+		StateGuard guard(immediate);
 		Constants c{};
 		c.jump[0] = static_cast<std::int32_t>(a_masks.size());
 		c.jump[1] = static_cast<std::int32_t>(side);
-		SetConstants(context.Get(), c);
+		SetConstants(immediate, c);
 		ID3D11Buffer* constants = p.constants.Get();
-		context->PSSetConstantBuffers(0, 1, &constants);
-		context->CSSetConstantBuffers(0, 1, &constants);
+		immediate->PSSetConstantBuffers(0, 1, &constants);
+		immediate->CSSetConstantBuffers(0, 1, &constants);
 		const D3D11_VIEWPORT view{ 0, 0, static_cast<float>(side), static_cast<float>(side), 0, 1 };
 		ID3D11RenderTargetView* resolved = p.resolvedRTV.Get();
-		context->OMSetRenderTargets(1, &resolved, nullptr);
-		context->OMSetDepthStencilState(p.depthOff.Get(), 0);
-		context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
-		context->RSSetState(p.noCull.Get());
-		context->RSSetViewports(1, &view);
-		context->IASetInputLayout(nullptr);
-		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-		context->VSSetShader(p.vsFull.Get(), nullptr, 0);
-		context->PSSetShader(p.psCombine.Get(), nullptr, 0);
-		context->PSSetShaderResources(4, static_cast<UINT>(a_masks.size()), a_masks.data());
-		context->Draw(3, 0);
+		immediate->OMSetRenderTargets(1, &resolved, nullptr);
+		immediate->OMSetDepthStencilState(p.depthOff.Get(), 0);
+		immediate->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+		immediate->RSSetState(p.noCull.Get());
+		immediate->RSSetViewports(1, &view);
+		immediate->IASetInputLayout(nullptr);
+		immediate->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		immediate->VSSetShader(p.vsFull.Get(), nullptr, 0);
+		immediate->PSSetShader(p.psCombine.Get(), nullptr, 0);
+		immediate->PSSetShaderResources(4, static_cast<UINT>(a_masks.size()), a_masks.data());
+		immediate->Draw(3, 0);
 		ID3D11ShaderResourceView* none[kTextures]{};
-		context->PSSetShaderResources(4, kTextures, none);
-		context->OMSetRenderTargets(0, nullptr, nullptr);
+		immediate->PSSetShaderResources(4, kTextures, none);
+		immediate->OMSetRenderTargets(0, nullptr, nullptr);
 
 		// Packed into BC4 blocks, copied into the outfit's mask
 		ID3D11ShaderResourceView* resolvedView = p.resolvedSRV.Get();
 		ID3D11UnorderedAccessView* blocks = p.blocksUAV.Get();
 		ID3D11UnorderedAccessView* noBlocks = nullptr;
-		context->CSSetShaderResources(0, 1, &resolvedView);
-		context->CSSetUnorderedAccessViews(7, 1, &blocks, nullptr);
-		context->CSSetShader(p.csEncode.Get(), nullptr, 0);
-		context->Dispatch((side / 4 + 7) / 8, (side / 4 + 7) / 8, 1);
-		context->CSSetUnorderedAccessViews(7, 1, &noBlocks, nullptr);
-		context->CSSetShaderResources(0, 1, none);
-		context->CSSetShader(nullptr, nullptr, 0);
-		context->CopySubresourceRegion(a_mask, 0, 0, 0, 0, p.blocks.Get(), 0, nullptr);
-		return Play(immediate, context.Get(), a_error);
+		immediate->CSSetShaderResources(0, 1, &resolvedView);
+		immediate->CSSetUnorderedAccessViews(7, 1, &blocks, nullptr);
+		immediate->CSSetShader(p.csEncode.Get(), nullptr, 0);
+		immediate->Dispatch((side / 4 + 7) / 8, (side / 4 + 7) / 8, 1);
+		immediate->CSSetUnorderedAccessViews(7, 1, &noBlocks, nullptr);
+		immediate->CSSetShaderResources(0, 1, none);
+		immediate->CSSetShader(nullptr, nullptr, 0);
+		immediate->CopySubresourceRegion(a_mask, 0, 0, 0, 0, p.blocks.Get(), 0, nullptr);
+		Finish();
+		return true;
 	}
 
 	bool SkinBurn(ID3D11ShaderResourceView* a_under, ID3D11ShaderResourceView* a_tan, ID3D11ShaderResourceView* a_slopes, ID3D11ShaderResourceView* a_gradient, bool a_bModelSpace, ID3D11Texture2D* a_out, std::string& a_error)
 	{
 		ID3D11DeviceContext* immediate = nullptr;
 		auto* device = Device(&immediate, a_error);
-		ComPtr<ID3D11DeviceContext> context;
-		if (!device || FAILED(device->CreateDeferredContext(0, &context))) {
-			if (a_error.empty()) {
-				a_error = "no deferred context";
-			}
+		if (!device) {
 			return false;
 		}
 		auto& p = g_pipeline;
@@ -1921,48 +2141,46 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		if (!packer) {
 			return false;
 		}
+		StateGuard guard(immediate);
 		Constants c{};
 		BurnConstants(c);
 		c.jump[1] = static_cast<std::int32_t>(side);
 		c.jump[2] = a_bModelSpace ? 1 : 0;
-		SetConstants(context.Get(), c);
+		SetConstants(immediate, c);
 		ID3D11Buffer* constants = p.constants.Get();
-		context->PSSetConstantBuffers(0, 1, &constants);
+		immediate->PSSetConstantBuffers(0, 1, &constants);
 		ID3D11SamplerState* sampler = p.linearSampler.Get();
-		context->PSSetSamplers(0, 1, &sampler);
+		immediate->PSSetSamplers(0, 1, &sampler);
 		const D3D11_VIEWPORT view{ 0, 0, static_cast<float>(side), static_cast<float>(side), 0, 1 };
 		ID3D11RenderTargetView* target = packer->target.Get();
-		context->OMSetRenderTargets(1, &target, nullptr);
-		context->OMSetDepthStencilState(p.depthOff.Get(), 0);
-		context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
-		context->RSSetState(p.noCull.Get());
-		context->RSSetViewports(1, &view);
-		context->IASetInputLayout(nullptr);
-		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-		context->VSSetShader(p.vsFull.Get(), nullptr, 0);
-		context->PSSetShader(p.psSkinBurn.Get(), nullptr, 0);
-		context->PSSetShaderResources(0, 1, &a_under);
-		context->PSSetShaderResources(4, 1, &a_tan);
+		immediate->OMSetRenderTargets(1, &target, nullptr);
+		immediate->OMSetDepthStencilState(p.depthOff.Get(), 0);
+		immediate->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+		immediate->RSSetState(p.noCull.Get());
+		immediate->RSSetViewports(1, &view);
+		immediate->IASetInputLayout(nullptr);
+		immediate->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		immediate->VSSetShader(p.vsFull.Get(), nullptr, 0);
+		immediate->PSSetShader(p.psSkinBurn.Get(), nullptr, 0);
+		immediate->PSSetShaderResources(0, 1, &a_under);
+		immediate->PSSetShaderResources(4, 1, &a_tan);
 		ID3D11ShaderResourceView* burns[2]{ a_slopes, a_gradient };
-		context->PSSetShaderResources(43, 2, burns);
-		context->Draw(3, 0);
+		immediate->PSSetShaderResources(43, 2, burns);
+		immediate->Draw(3, 0);
 		ID3D11ShaderResourceView* none[2]{};
-		context->PSSetShaderResources(0, 1, none);
-		context->PSSetShaderResources(4, 1, none);
-		context->PSSetShaderResources(43, 2, none);
-		Pack(context.Get(), *packer, a_out);
-		return Play(immediate, context.Get(), a_error);
+		immediate->PSSetShaderResources(0, 1, none);
+		immediate->PSSetShaderResources(4, 1, none);
+		immediate->PSSetShaderResources(43, 2, none);
+		Pack(immediate, *packer, a_out);
+		Finish();
+		return true;
 	}
 
 	bool BurnSlopes(const std::vector<mesh::Mesh>& a_receiver, ID3D11RenderTargetView* a_target, ID3D11RenderTargetView* a_gradient, std::string& a_error)
 	{
 		ID3D11DeviceContext* immediate = nullptr;
 		auto* device = Device(&immediate, a_error);
-		ComPtr<ID3D11DeviceContext> context;
-		if (!device || FAILED(device->CreateDeferredContext(0, &context))) {
-			if (a_error.empty()) {
-				a_error = "no deferred context";
-			}
+		if (!device) {
 			return false;
 		}
 		std::vector<Buffers> receiver(a_receiver.size());
@@ -1973,33 +2191,35 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 			}
 		}
 		auto& p = g_pipeline;
+		StateGuard guard(immediate);
 		const float zero[4]{};
-		context->ClearRenderTargetView(a_target, zero);
-		context->ClearRenderTargetView(a_gradient, zero);
+		immediate->ClearRenderTargetView(a_target, zero);
+		immediate->ClearRenderTargetView(a_gradient, zero);
 		const auto side = static_cast<float>(SizeOf(a_target));
 		const D3D11_VIEWPORT view{ 0, 0, side, side, 0, 1 };
 		Constants c{};
 		BurnConstants(c);
-		SetConstants(context.Get(), c);
+		SetConstants(immediate, c);
 		ID3D11Buffer* constants = p.constants.Get();
-		context->PSSetConstantBuffers(0, 1, &constants);
+		immediate->PSSetConstantBuffers(0, 1, &constants);
 		ID3D11RenderTargetView* targets[2]{ a_target, a_gradient };
-		context->OMSetRenderTargets(2, targets, nullptr);
-		context->OMSetDepthStencilState(p.depthOff.Get(), 0);
-		context->RSSetState(p.noCull.Get());
-		context->RSSetViewports(1, &view);
-		context->IASetInputLayout(p.layout.Get());
-		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-		context->VSSetShader(p.vsExposure.Get(), nullptr, 0);
-		context->PSSetShader(p.psBurn.Get(), nullptr, 0);
+		immediate->OMSetRenderTargets(2, targets, nullptr);
+		immediate->OMSetDepthStencilState(p.depthOff.Get(), 0);
+		immediate->RSSetState(p.noCull.Get());
+		immediate->RSSetViewports(1, &view);
+		immediate->IASetInputLayout(p.layout.Get());
+		immediate->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		immediate->VSSetShader(p.vsExposure.Get(), nullptr, 0);
+		immediate->PSSetShader(p.psBurn.Get(), nullptr, 0);
 		for (const auto& b : receiver) {
 			const UINT stride = sizeof(mesh::Vertex), offset = 0;
 			ID3D11Buffer* vertices = b.vertices.Get();
-			context->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
-			context->IASetIndexBuffer(b.indices.Get(), DXGI_FORMAT_R32_UINT, 0);
-			context->DrawIndexed(b.count, 0, 0);
+			immediate->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
+			immediate->IASetIndexBuffer(b.indices.Get(), DXGI_FORMAT_R32_UINT, 0);
+			immediate->DrawIndexed(b.count, 0, 0);
 		}
-		return Play(immediate, context.Get(), a_error);
+		Finish();
+		return true;
 	}
 
 	float& CrackSize()
@@ -2097,11 +2317,6 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 			}
 		}
 
-		ComPtr<ID3D11DeviceContext> context;
-		if (FAILED(device->CreateDeferredContext(0, &context))) {
-			a_error = "no deferred context";
-			return false;
-		}
 		// The blur grid round the body: a voxel of kVoxel, larger when the body would need more than kVoxels
 		float lo[3]{ FLT_MAX, FLT_MAX, FLT_MAX }, hi[3]{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
 		for (const auto& m : a_receiver) {
@@ -2165,7 +2380,6 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 			c.gridSize[axis] = size[axis];
 		}
 		c.gridLo[3] = 1.f / voxel;
-		SetConstants(context.Get(), c);
 
 		// The grid: fixed point sums the texels add into, then what each softening reads and the passes go between
 		struct Grid
@@ -2225,69 +2439,71 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 			}
 		}
 
+		StateGuard guard(immediate);
+		SetConstants(immediate, c);
 		const D3D11_VIEWPORT maskView{ 0, 0, static_cast<float>(side), static_cast<float>(side), 0, 1 };
 		const float zero[4]{};
-		context->ClearRenderTargetView(p.accumRTV.Get(), zero);
-		context->ClearRenderTargetView(p.positionsRTV.Get(), zero);
+		immediate->ClearRenderTargetView(p.accumRTV.Get(), zero);
+		immediate->ClearRenderTargetView(p.positionsRTV.Get(), zero);
 		ID3D11RenderTargetView* exposureTargets[2]{ p.accumRTV.Get(), p.positionsRTV.Get() };
-		context->OMSetRenderTargets(2, exposureTargets, nullptr);
-		context->OMSetDepthStencilState(p.depthOff.Get(), 0);
-		context->OMSetBlendState(p.max.Get(), nullptr, 0xFFFFFFFF);
-		context->RSSetState(p.noCull.Get());
-		context->RSSetViewports(1, &maskView);
-		context->IASetInputLayout(p.layout.Get());
-		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		immediate->OMSetRenderTargets(2, exposureTargets, nullptr);
+		immediate->OMSetDepthStencilState(p.depthOff.Get(), 0);
+		immediate->OMSetBlendState(p.max.Get(), nullptr, 0xFFFFFFFF);
+		immediate->RSSetState(p.noCull.Get());
+		immediate->RSSetViewports(1, &maskView);
+		immediate->IASetInputLayout(p.layout.Get());
+		immediate->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		ID3D11Buffer* constants = p.constants.Get();
-		context->VSSetConstantBuffers(0, 1, &constants);
-		context->PSSetConstantBuffers(0, 1, &constants);
+		immediate->VSSetConstantBuffers(0, 1, &constants);
+		immediate->PSSetConstantBuffers(0, 1, &constants);
 		ID3D11SamplerState* sampler = p.linearSampler.Get();
-		context->PSSetSamplers(0, 1, &sampler);
+		immediate->PSSetSamplers(0, 1, &sampler);
 		ID3D11ShaderResourceView* rays[2]{ nodeView.Get(), triView.Get() };
-		context->PSSetShaderResources(1, 2, rays);
+		immediate->PSSetShaderResources(1, 2, rays);
 		if (!textures.empty()) {
-			context->PSSetShaderResources(4, static_cast<UINT>(textures.size()), textures.data());
+			immediate->PSSetShaderResources(4, static_cast<UINT>(textures.size()), textures.data());
 		}
-		context->VSSetShader(p.vsExposure.Get(), nullptr, 0);
-		context->PSSetShader(p.psExposure.Get(), nullptr, 0);
+		immediate->VSSetShader(p.vsExposure.Get(), nullptr, 0);
+		immediate->PSSetShader(p.psExposure.Get(), nullptr, 0);
 		for (const auto& b : receiver) {
 			const UINT stride = sizeof(mesh::Vertex), offset = 0;
 			ID3D11Buffer* vertices = b.vertices.Get();
-			context->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
-			context->IASetIndexBuffer(b.indices.Get(), DXGI_FORMAT_R32_UINT, 0);
-			context->DrawIndexed(b.count, 0, 0);
+			immediate->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
+			immediate->IASetIndexBuffer(b.indices.Get(), DXGI_FORMAT_R32_UINT, 0);
+			immediate->DrawIndexed(b.count, 0, 0);
 		}
 
 		constexpr UINT kViews = kTextures + 11;  // every SRV slot the shaders read, t0 to t42
 		ID3D11ShaderResourceView* none[kViews]{};
 		ID3D11UnorderedAccessView* noUAVs[7]{};
-		context->PSSetShaderResources(0, kViews, none);
-		context->OMSetRenderTargets(0, nullptr, nullptr);
+		immediate->PSSetShaderResources(0, kViews, none);
+		immediate->OMSetRenderTargets(0, nullptr, nullptr);
 
-		context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
-		context->IASetInputLayout(nullptr);
-		context->VSSetShader(p.vsFull.Get(), nullptr, 0);
+		immediate->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+		immediate->IASetInputLayout(nullptr);
+		immediate->VSSetShader(p.vsFull.Get(), nullptr, 0);
 		ID3D11ShaderResourceView* texels[2]{ p.accumSRV.Get(), p.positionsSRV.Get() };
-		context->CSSetConstantBuffers(0, 1, &constants);
+		immediate->CSSetConstantBuffers(0, 1, &constants);
 		// One compute pass: its inputs at their slots, its outputs at theirs, all taken off after
 		const auto run = [&](ID3D11ComputeShader* a_shader, std::initializer_list<std::pair<UINT, ID3D11ShaderResourceView*>> a_in,
 							 std::initializer_list<std::pair<UINT, ID3D11UnorderedAccessView*>> a_out, UINT a_x, UINT a_y) {
 			for (auto [slot, view] : a_in) {
-				context->CSSetShaderResources(slot, 1, &view);
+				immediate->CSSetShaderResources(slot, 1, &view);
 			}
 			for (auto [slot, view] : a_out) {
-				context->CSSetUnorderedAccessViews(slot, 1, &view, nullptr);
+				immediate->CSSetUnorderedAccessViews(slot, 1, &view, nullptr);
 			}
-			context->CSSetShader(a_shader, nullptr, 0);
-			context->Dispatch(a_x, a_y, 1);
-			context->CSSetUnorderedAccessViews(0, 7, noUAVs, nullptr);
-			context->CSSetShaderResources(0, kViews, none);
+			immediate->CSSetShader(a_shader, nullptr, 0);
+			immediate->Dispatch(a_x, a_y, 1);
+			immediate->CSSetUnorderedAccessViews(0, 7, noUAVs, nullptr);
+			immediate->CSSetShaderResources(0, kViews, none);
 		};
 
 		int exposureAt = 0, distanceAt = 0, nearAt = 0, texAt = 0;
 		if (bGrid) {
 			// The texels added into the grid
 			const UINT clear[4]{};
-			context->ClearUnorderedAccessViewUint(splatUAV.Get(), clear);
+			immediate->ClearUnorderedAccessViewUint(splatUAV.Get(), clear);
 			run(p.csSplat.Get(), { { 3, texels[0] }, { 36, texels[1] } }, { { 0, splatUAV.Get() } }, side / 8, side / 8);
 			run(p.csUnpack.Get(), {}, { { 0, splatUAV.Get() }, { 1, exposures[0].uav.Get() }, { 2, distances[0].uav.Get() }, { 3, seedGrid.uav.Get() } }, groups, 1);
 		}
@@ -2298,7 +2514,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 			int from = 0;
 			for (int axis = 0; axis < 3; ++axis, from ^= 1) {
 				c.gridSize[3] = axis;
-				SetConstants(context.Get(), c);
+				SetConstants(immediate, c);
 				run(p.csBlur.Get(), { { 37, a_grids[from].srv.Get() } }, { { 1, a_grids[from ^ 1].uav.Get() } }, groups, 1);
 			}
 			return from;
@@ -2318,7 +2534,7 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 			// Halving steps, then one more of 1 for the misses the halving leaves
 			for (; ; step = step > 1 ? step / 2 : 0) {
 				c.jump[0] = (std::max)(step, 1);
-				SetConstants(context.Get(), c);
+				SetConstants(immediate, c);
 				run(p.csJump.Get(), { { 38, seedGrid.srv.Get() }, { 39, nears[nearAt].srv.Get() } }, { { 4, nears[nearAt ^ 1].uav.Get() } }, groups, 1);
 				nearAt ^= 1;
 				if (step == 0) {
@@ -2328,11 +2544,11 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 		}
 		if (mode == 4) {
 			c.jump[1] = static_cast<std::int32_t>(side);
-			SetConstants(context.Get(), c);
+			SetConstants(immediate, c);
 			run(p.csTexInit.Get(), { { 3, texels[0] } }, { { 5, nearTexUAVs[0].Get() }, { 6, crossUAV.Get() } }, side / 8, side / 8);
 			for (std::uint32_t step = side / 2; ; step = step > 1 ? step / 2 : 0) {
 				c.jump[0] = static_cast<std::int32_t>((std::max)(step, 1u));
-				SetConstants(context.Get(), c);
+				SetConstants(immediate, c);
 				run(p.csTexJump.Get(), { { 40, nearTexSRVs[texAt].Get() } }, { { 5, nearTexUAVs[texAt ^ 1].Get() } }, side / 8, side / 8);
 				texAt ^= 1;
 				if (step == 0) {
@@ -2340,45 +2556,46 @@ float4 PSSkinBurn(float4 pos : SV_Position) : SV_Target
 				}
 			}
 		}
-		context->CSSetShader(nullptr, nullptr, 0);
+		immediate->CSSetShader(nullptr, nullptr, 0);
 		c.jump[1] = static_cast<std::int32_t>(side);
-		SetConstants(context.Get(), c);
+		SetConstants(immediate, c);
 
 		if (bSmooth) {
 			// Each texel softened, read back from what the passes left
 			ID3D11RenderTargetView* smooth = p.smoothRTV.Get();
-			context->OMSetRenderTargets(1, &smooth, nullptr);
-			context->PSSetShader(p.psSmooth.Get(), nullptr, 0);
+			immediate->OMSetRenderTargets(1, &smooth, nullptr);
+			immediate->PSSetShader(p.psSmooth.Get(), nullptr, 0);
 			ID3D11ShaderResourceView* reads[9]{ texels[1], exposures[exposureAt].srv.Get(), seedGrid.srv.Get(), nears[nearAt].srv.Get(), nearTexSRVs[texAt].Get(),
 				distances[distanceAt].srv.Get(), crossSRV.Get() };
-			context->PSSetShaderResources(3, 1, &texels[0]);
-			context->PSSetShaderResources(36, 7, reads);
-			context->Draw(3, 0);
-			context->PSSetShaderResources(0, kViews, none);
+			immediate->PSSetShaderResources(3, 1, &texels[0]);
+			immediate->PSSetShaderResources(36, 7, reads);
+			immediate->Draw(3, 0);
+			immediate->PSSetShaderResources(0, kViews, none);
 		}
 
 		// Resolved, the islands' edges padded
 		ID3D11RenderTargetView* resolved = p.resolvedRTV.Get();
-		context->OMSetRenderTargets(1, &resolved, nullptr);
-		context->PSSetShader(p.psResolve.Get(), nullptr, 0);
+		immediate->OMSetRenderTargets(1, &resolved, nullptr);
+		immediate->PSSetShader(p.psResolve.Get(), nullptr, 0);
 		ID3D11ShaderResourceView* smoothView = bSmooth ? p.smoothSRV.Get() : p.accumSRV.Get();
-		context->PSSetShaderResources(3, 1, &smoothView);
-		context->Draw(3, 0);
-		context->PSSetShaderResources(3, 1, none);
-		context->OMSetRenderTargets(0, nullptr, nullptr);
+		immediate->PSSetShaderResources(3, 1, &smoothView);
+		immediate->Draw(3, 0);
+		immediate->PSSetShaderResources(3, 1, none);
+		immediate->OMSetRenderTargets(0, nullptr, nullptr);
 
 		// Packed into BC4 blocks, copied into the mask
 		ID3D11ShaderResourceView* resolvedView = p.resolvedSRV.Get();
 		ID3D11UnorderedAccessView* blocks = p.blocksUAV.Get();
 		ID3D11UnorderedAccessView* noBlocks = nullptr;
-		context->CSSetShaderResources(0, 1, &resolvedView);
-		context->CSSetUnorderedAccessViews(7, 1, &blocks, nullptr);
-		context->CSSetShader(p.csEncode.Get(), nullptr, 0);
-		context->Dispatch((side / 4 + 7) / 8, (side / 4 + 7) / 8, 1);
-		context->CSSetUnorderedAccessViews(7, 1, &noBlocks, nullptr);
-		context->CSSetShaderResources(0, 1, none);
-		context->CSSetShader(nullptr, nullptr, 0);
-		context->CopySubresourceRegion(a_mask, 0, 0, 0, 0, p.blocks.Get(), 0, nullptr);
-		return Play(immediate, context.Get(), a_error);
+		immediate->CSSetShaderResources(0, 1, &resolvedView);
+		immediate->CSSetUnorderedAccessViews(7, 1, &blocks, nullptr);
+		immediate->CSSetShader(p.csEncode.Get(), nullptr, 0);
+		immediate->Dispatch((side / 4 + 7) / 8, (side / 4 + 7) / 8, 1);
+		immediate->CSSetUnorderedAccessViews(7, 1, &noBlocks, nullptr);
+		immediate->CSSetShaderResources(0, 1, none);
+		immediate->CSSetShader(nullptr, nullptr, 0);
+		immediate->CopySubresourceRegion(a_mask, 0, 0, 0, 0, p.blocks.Get(), 0, nullptr);
+		Finish();
+		return true;
 	}
 }
